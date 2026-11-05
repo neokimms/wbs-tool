@@ -187,8 +187,8 @@ case "$TARGET" in
 
           # Container Apps 는 요청이 없으면 replicas 0 으로 자동 축소(scale-to-zero)되므로 야간에는
           # 상시 과금되는 PostgreSQL 만 정지/시작한다. (maxReplicas 0 은 ACA 에서 허용되지 않음)
-          off_script="set -e; az login --identity --username ${identity_client_id} >/dev/null; az postgres flexible-server stop -g ${RG} -n ${pg_name} || true; echo off-done"
-          on_script="set -e; az login --identity --username ${identity_client_id} >/dev/null; az postgres flexible-server start -g ${RG} -n ${pg_name} || true; echo on-done"
+          off_script="set -e; az login --identity --client-id ${identity_client_id} >/dev/null; az postgres flexible-server stop -g ${RG} -n ${pg_name} || true; echo off-done"
+          on_script="set -e; az login --identity --client-id ${identity_client_id} >/dev/null; az postgres flexible-server start -g ${RG} -n ${pg_name} || true; echo on-done"
 
           # --args "-c" 는 az CLI 가 자체 옵션으로 해석해 실패하므로 YAML 정의로 생성한다.
           local env_location job_yaml
