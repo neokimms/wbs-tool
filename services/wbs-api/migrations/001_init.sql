@@ -239,6 +239,21 @@ CREATE INDEX IF NOT EXISTS idx_wbs_sync_runs_mode ON wbs_sync_runs(mode, started
 CREATE INDEX IF NOT EXISTS idx_wbs_project_baselines_project ON wbs_project_baselines(project_id, version DESC);
 CREATE INDEX IF NOT EXISTS idx_wbs_project_baselines_status ON wbs_project_baselines(status, locked_at DESC);
 
+-- 이전 배포본(2026-06 a8f3a4e)의 007 마이그레이션이 wbs_users.group_id 에 NOT NULL 을 걸어 둔 DB가 있다.
+-- 이 파일은 매 기동 시 재실행되며 아래 기본 계정 INSERT 는 group_id 없이 수행되므로
+-- (ON CONFLICT 이전에 NOT NULL 검사가 먼저 일어남) 기동이 실패한다 → NOT NULL 이 있으면 해제한다.
+-- group_id 필수 여부는 앱 레이어에서 강제한다 (007_user_groups.sql 주석 참고).
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'wbs_users'
+      AND column_name = 'group_id' AND is_nullable = 'NO'
+  ) THEN
+    ALTER TABLE wbs_users ALTER COLUMN group_id DROP NOT NULL;
+  END IF;
+END $$;
+
 INSERT INTO wbs_users (email, display_name, role, password_hash, status)
 VALUES
   ('admin@wbs.local', 'WBS Admin', 'admin', crypt('adminadmin', gen_salt('bf')), 'Active'),

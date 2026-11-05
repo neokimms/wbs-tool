@@ -62,6 +62,37 @@ class MigrationIdempotencyTests(unittest.TestCase):
         self.assertEqual([dict(d) for d in dupes], [])
 
 
+class LegacyGroupIdNotNullTests(unittest.TestCase):
+    """2026-06 배포본 DB(wbs_users.group_id NOT NULL)에서 신규 버전 기동 시
+    001_init.sql 기본 계정 INSERT 가 NOT NULL 위반으로 기동 실패하던 결함 (Azure 2026-11-04)."""
+
+    def test_migrations_succeed_on_db_with_group_id_not_null(self):
+        e = env()
+        main = e.main
+
+        async def scenario():
+            async with e.app.state.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE wbs_users u SET group_id = (SELECT g.id FROM wbs_user_groups g "
+                    "WHERE g.tenant_id = u.tenant_id ORDER BY g.created_at LIMIT 1) WHERE u.group_id IS NULL"
+                )
+                remaining = await conn.fetchval("SELECT count(*) FROM wbs_users WHERE group_id IS NULL")
+                if remaining:
+                    return "skip"
+                await conn.execute("ALTER TABLE wbs_users ALTER COLUMN group_id SET NOT NULL")
+                for path in main.MIGRATION_PATHS:
+                    await conn.execute(path.read_text(encoding="utf-8"))
+                return await conn.fetchval(
+                    "SELECT is_nullable FROM information_schema.columns "
+                    "WHERE table_name = 'wbs_users' AND column_name = 'group_id'"
+                )
+
+        result = e.loop.run_until_complete(scenario())
+        if result == "skip":
+            self.skipTest("group_id 를 채울 수 없는 사용자가 있어 시나리오 구성 불가")
+        self.assertEqual(result, "YES")
+
+
 class CorsOnAuthErrorTests(unittest.TestCase):
     """세션 만료(401) 응답에 CORS 헤더가 없어 포털이 만료를 감지하지 못하고
     알림 폴링을 무한 반복하던 결함 (인증 미들웨어가 CORS 바깥에 있었음)."""
