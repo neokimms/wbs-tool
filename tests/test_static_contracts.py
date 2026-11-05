@@ -394,6 +394,19 @@ class WbsPlatformContracts(unittest.TestCase):
         ):
             self.assertTrue((ROOT / "services/wbs-api/migrations" / name).is_file(), name)
 
+class AzureCompatibleMigrationTests(unittest.TestCase):
+    """Azure Database for PostgreSQL 허용 확장(pgcrypto, citext)만 사용 — uuid-ossp 사용 시 기동 실패 (2026-11-05)."""
+
+    ALLOWED = {"pgcrypto", "citext"}
+
+    def test_migrations_use_only_azure_allowed_extensions(self):
+        for path in sorted((ROOT / "services/wbs-api/migrations").glob("*.sql")):
+            sql = path.read_text(encoding="utf-8")
+            for ext in re.findall(r'CREATE EXTENSION IF NOT EXISTS\s+"?([\w-]+)"?', sql, re.I):
+                self.assertIn(ext, self.ALLOWED, f"{path.name}: {ext}")
+            self.assertNotIn("uuid_generate_v4", sql, path.name)
+
+
 class SidebarMenuGroupTests(unittest.TestCase):
     """좌측 메뉴: 그룹(개요/계획/실행/통제·협업/관리)·메뉴명·순서 계약 (2026-10-29)."""
 

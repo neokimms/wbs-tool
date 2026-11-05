@@ -1,10 +1,11 @@
 -- 014_notes.sql
 -- 노트/보고서 관리 기능
 
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+-- uuid-ossp 는 Azure Database for PostgreSQL 기본 허용 목록에 없어 사용하지 않는다.
+-- UUID 기본값은 001_init.sql 에서 활성화한 pgcrypto 의 gen_random_uuid() 를 사용한다.
 
 CREATE TABLE IF NOT EXISTS note_folders (
-    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   TEXT NOT NULL DEFAULT 'default',
     project_id  UUID REFERENCES wbs_projects(id) ON DELETE SET NULL,
     parent_id   UUID REFERENCES note_folders(id) ON DELETE CASCADE,
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS note_folders (
 );
 
 CREATE TABLE IF NOT EXISTS notes (
-    id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id     TEXT NOT NULL DEFAULT 'default',
     folder_id     UUID REFERENCES note_folders(id) ON DELETE SET NULL,
     title         VARCHAR(500) NOT NULL DEFAULT '제목 없음',
