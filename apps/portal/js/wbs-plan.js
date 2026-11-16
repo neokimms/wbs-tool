@@ -237,6 +237,24 @@ function renderWbsWeightMini() {
    · 진척률은 최하위 작업에만 입력, 상위 항목은 leaf 가중 평균으로 자동 계산
    · 리스크/이슈/변경요청 제외, 마일스톤은 명시 가중치 없으면 0 */
 const WBS_NON_PROGRESS_TYPES = new Set(["리스크", "이슈", "변경요청"]);
+/* 오늘 기준 계획 진척(서버 wbs_rules.planned_progress 와 동일) — 일정이 없으면 null */
+function wbsIsoDay(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ""));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null;
+}
+function wbsTodayDay() {
+  const t = new Date();
+  return Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+}
+function wbsPlannedPct(start, finish, asOf) {
+  if (start == null && finish == null) return null;
+  if (finish != null && start == null) return asOf >= finish ? 100 : 0;
+  if (start != null && finish == null) return asOf < start ? 0 : null;
+  if (asOf < start) return 0;
+  if (asOf >= finish) return 100;
+  const span = (finish - start) / 86400000 + 1;
+  return Math.round((((asOf - start) / 86400000 + 1) / span) * 10000) / 100;
+}
 function computeWbsRollupMap(rows) {
   const items = (rows || []).filter((r) => r && r.code && !WBS_NON_PROGRESS_TYPES.has(r.item_type || "작업"));
   const byCode = new Map(items.map((r) => [r.code, r]));
@@ -261,17 +279,29 @@ function computeWbsRollupMap(rows) {
     ks.forEach((k, i) => { eff.set(k, ws[i]); assign(k, ws[i]); });
   })(null, 100);
   const out = new Map();
-  function walk(code) {
+  const asOf = wbsTodayDay();
+  // 반환: [가중치합, 실적가중, leaf 진척들, 계획가중(PV)] — 일정은 상위에서 상속(서버와 동일)
+  function walk(code, inhStart, inhFinish) {
     const ks = kids.get(code) || [];
     const r = byCode.get(code);
-    if (!ks.length) { const p = leafPct(r); const w = eff.get(code) || 0; out.set(code, { isLeaf: true, progress: Math.round(p) }); return [w, w * p / 100, [p]]; }
-    let wt = 0, we = 0, leafVals = [];
-    ks.forEach((k) => { const [a, b, c] = walk(k); wt += a; we += b; leafVals = leafVals.concat(c); });
+    const start = wbsIsoDay(r.start_date) ?? inhStart;
+    const finish = wbsIsoDay(r.finish_date) ?? inhFinish;
+    if (!ks.length) {
+      const p = leafPct(r); const w = eff.get(code) || 0;
+      const plan = (r.item_type || "") === "마일스톤"
+        ? (finish != null ? wbsPlannedPct(null, finish, asOf) : null)
+        : wbsPlannedPct(start, finish, asOf);
+      out.set(code, { isLeaf: true, progress: Math.round(p), planned: plan == null ? null : Math.round(plan * 10) / 10 });
+      return [w, w * p / 100, [p], plan == null ? 0 : w * plan / 100];
+    }
+    let wt = 0, we = 0, leafVals = [], pv = 0;
+    ks.forEach((k) => { const [a, b, c, d] = walk(k, start, finish); wt += a; we += b; pv += d; leafVals = leafVals.concat(c); });
     const prog = wt > 0 ? (we / wt) * 100 : (leafVals.length ? leafVals.reduce((x, y) => x + y, 0) / leafVals.length : 0);
-    out.set(code, { isLeaf: false, progress: Math.round(prog * 10) / 10 });
-    return [wt, we, leafVals];
+    const planned = wt > 0 ? Math.round((pv / wt) * 1000) / 10 : null;
+    out.set(code, { isLeaf: false, progress: Math.round(prog * 10) / 10, planned });
+    return [wt, we, leafVals, pv];
   }
-  (kids.get(null) || []).forEach(walk);
+  (kids.get(null) || []).forEach((c) => walk(c, null, null));
   return out;
 }
 /* 프로젝트 전체 진척률 — 최상위 항목들을 가상 루트 아래에 두고 같은 산식으로 가중 롤업 (서버 프로젝트 진척률과 동일) */
@@ -284,6 +314,15 @@ function computeWbsOverallProgress(rows) {
 }
 function wbsRowIsParent(code) {
   return (state.wbsPlanRows || []).some((r) => r.parent_code === code);
+}
+
+/* 진척률 셀 보조줄: 오늘 기준 계획 진척과 차이(실적 − 계획) */
+function wbsPlanGapHtml(progress, planned) {
+  if (planned == null) return "";
+  const plan = Math.round(planned);
+  const gap = Math.round(Number(progress || 0) - plan);
+  const cls = gap < -10 ? "gap-bad" : gap < 0 ? "gap-warn" : "gap-good";
+  return `<div class="wbs-plan-sub" title="오늘 기준 계획 진척 ${plan}% (WBS 일정 기준) · 차이 = 실적 − 계획">계획 ${plan}% · <span class="plan-gap ${cls}">${gap > 0 ? "+" : ""}${gap}%p</span></div>`;
 }
 
 function renderWbsProRow(row, depth, hasChildren, canMutate) {
@@ -364,6 +403,7 @@ function renderWbsProRow(row, depth, hasChildren, canMutate) {
           </div>
           <span class="wbs-progress-pct"${isRollup ? ' title="하위 작업 가중 합산(자동 계산)"' : ""}>${progress}%${isRollup ? '<span class="wbs-rollup-mark">Σ</span>' : ""}</span>
         </div>
+        ${wbsPlanGapHtml(progress, _roll ? _roll.planned : null)}
       </td>
       <td class="td-priority">
         <span class="priority-${escapeHtml(priority)}" title="${escapeHtml(priority)}">${pIcons[priority]||"🟡"}</span>

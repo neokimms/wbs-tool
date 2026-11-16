@@ -225,6 +225,9 @@ function renderProjects() {
             <td>${renderTenantBadge(project.tenant_id)}</td>
             <td>${escapeHtml(projectTypeLabel(project.template_key))}</td>
             <td>${escapeHtml(project.start_date || "-")}</td>
+            <td>${escapeHtml(projectEndDate(project) || "-")}</td>
+            <td>${renderProjectProgressCell(project)}</td>
+            <td>${renderProjectSpiCell(project)}</td>
             <td>
               <div class="ri-count-group">
                 ${riCountButton({ type: "risks", count: riCounts.risks, projectId: project.id, label: "R" })}
@@ -243,7 +246,7 @@ function renderProjects() {
             </td>
           </tr>`;
       }).join("")
-    : `<tr class="empty-row"><td colspan="8">${
+    : `<tr class="empty-row"><td colspan="11">${
         allowedStatuses || state.portfolioOwnerFilter ? "조건에 맞는 프로젝트 없음" : "등록된 프로젝트 없음"
       }</td></tr>`;
 }
@@ -266,6 +269,7 @@ function openProjectDrawer(projectId) {
   statusEl.className = `status-pill ${statusClass(project.status)}`;
 
   renderProjectDrawerContent(project);
+  if (typeof loadProjectProgressTrend === "function") loadProjectProgressTrend(project.id, "#drawerTrendChart");
 
   const drawer = document.querySelector("#projectDrawer");
   drawer.hidden = false;
@@ -307,6 +311,14 @@ function renderProjectDrawerContent(project) {
         <button type="button" data-drawer-action="approval" data-project-id="${escapeHtml(project.id)}" ${canRequestApproval ? "" : "disabled"}>승인 요청</button>
         <button type="button" data-drawer-action="sync" data-project-id="${escapeHtml(project.id)}">외부 연동</button>
       </div>
+    </div>
+
+    <!-- 진척 현황 (공통 산식) + 추이 -->
+    <div class="drawer-section">
+      <h3 class="drawer-section-title">진척 현황</h3>
+      ${renderDrawerProgressSummary(project)}
+      <div id="drawerTrendChart" class="pd-trend-chart drawer-trend"><p class="empty-state">진척 추이 불러오는 중…</p></div>
+      <div class="pd-trend-legend drawer-trend-legend"><span class="lg-planned">계획</span><span class="lg-actual">실적</span><span class="lg-today">오늘</span></div>
     </div>
 
     <!-- 기본 정보 -->
@@ -403,17 +415,72 @@ function renderTenantBadge(tenantId) {
   const id = tenantId || state.currentTenantId || "default";
   return `<span class="tenant-inline-badge" title="테넌트 ID: ${escapeHtml(id)}">${escapeHtml(tenantDisplayName(id))}</span>`;
 }
+/* 프로젝트 목록 진척 칸 — 서버 progress_summary(공통 산식: 대시보드·상세와 동일) */
+function projectEndDate(project) {
+  return project.end_date || project.metadata?.end_date || "";
+}
+function projectProgressSummary(project) {
+  const sm = project.progress_summary;
+  return sm && sm.has_items ? sm : null;
+}
+function renderProjectProgressCell(project) {
+  const sm = projectProgressSummary(project);
+  if (!sm) return '<span class="u-text-muted-78">WBS 없음</span>';
+  const pct = Number(sm.progress_pct || 0);
+  const plan = Number(sm.planned_pct || 0);
+  const gap = Math.round(pct - plan);
+  const cls = gap < -10 ? "gap-bad" : gap < 0 ? "gap-warn" : "gap-good";
+  return `<div class="project-progress-cell" title="진척 ${pct}% · 계획 ${plan}% · 지연 작업 ${sm.delayed_leaf_count || 0}건">
+    <div class="kpi-progress-bar"><div class="kpi-progress-fill" style="width:${Math.min(pct, 100)}%"></div><span class="kpi-plan-marker" style="left:${Math.min(plan, 100)}%"></span></div>
+    <span class="project-progress-text"><strong>${pct}%</strong> <span class="u-text-muted-78">/ 계획 ${plan}%</span> <span class="plan-gap ${cls}">${gap > 0 ? "+" : ""}${gap}%p</span></span>
+  </div>`;
+}
+function renderDrawerProgressSummary(project) {
+  const sm = projectProgressSummary(project);
+  if (!sm) return '<p class="empty-state">WBS가 등록되지 않았습니다.</p>';
+  const pct = Number(sm.progress_pct || 0), plan = Number(sm.planned_pct || 0);
+  const gap = Math.round(pct - plan);
+  const gapCls = gap < -10 ? "gap-bad" : gap < 0 ? "gap-warn" : "gap-good";
+  const spi = sm.spi != null ? Number(sm.spi) : null;
+  const spiCls = spi == null ? "" : spi >= 1 ? "kpi-good" : spi >= 0.8 ? "kpi-warn" : "kpi-bad";
+  return `<div class="drawer-progress-grid">
+    <div><span>진척률</span><strong>${pct}%</strong></div>
+    <div><span>계획 (오늘)</span><strong>${plan}%</strong></div>
+    <div><span>차이</span><strong class="plan-gap ${gapCls}">${gap > 0 ? "+" : ""}${gap}%p</strong></div>
+    <div><span>SPI</span><strong class="${spiCls}">${spi != null ? spi.toFixed(2) : "—"}</strong></div>
+    <div><span>완료 작업</span><strong>${sm.done_leaf_count}/${sm.leaf_count}</strong></div>
+    <div><span>지연 작업</span><strong class="${sm.delayed_leaf_count ? "kpi-bad" : ""}">${sm.delayed_leaf_count}</strong></div>
+  </div>`;
+}
+function renderProjectSpiCell(project) {
+  const sm = projectProgressSummary(project);
+  if (!sm || sm.spi == null) return '<span class="u-text-muted-78">—</span>';
+  const spi = Number(sm.spi);
+  const cls = spi >= 1 ? "kpi-good" : spi >= 0.8 ? "kpi-warn" : "kpi-bad";
+  const delayed = sm.delayed_leaf_count ? `<span class="project-delay-badge" title="종료일이 지난 미완료 작업">지연 ${sm.delayed_leaf_count}</span>` : "";
+  return `<strong class="${cls}">${spi.toFixed(2)}</strong>${delayed}`;
+}
+
 function comparePortfolioProjects(a, b) {
   const key = state.portfolioSortKey || "name";
   const dir = state.portfolioSortDir === "desc" ? -1 : 1;
+  if (key === "progress" || key === "spi") {
+    const num = (project) => {
+      const sm = projectProgressSummary(project);
+      const v = sm ? (key === "progress" ? sm.progress_pct : sm.spi) : null;
+      return v == null ? -1 : Number(v);
+    };
+    return (num(a) - num(b)) * dir;
+  }
   const valueFor = (project) => {
     if (key === "status") return statusLabel(project.status);
     if (key === "template_key") return projectTypeLabel(project.template_key);
+    if (key === "end_date") return projectEndDate(project);
     return project[key] || "";
   };
   const av = valueFor(a);
   const bv = valueFor(b);
-  if (key === "start_date") {
+  if (key === "start_date" || key === "end_date") {
     return ((new Date(av || "1900-01-01")) - (new Date(bv || "1900-01-01"))) * dir;
   }
   return String(av).localeCompare(String(bv), "ko") * dir;

@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi import APIRouter
 
 from app.core.audit import insert_audit_event
+from app.domain.wbs_rules import compute_wbs_rollup
 from app.core.config import (
     ACTUAL_SYNC_REQUIRED_STATUS,
     AGILE_SPRINT_SELECT,
@@ -994,11 +995,19 @@ async def get_op_work_packages(project_id: str, request: Request) -> dict[str, A
     op_project_id = project.get("openproject_project_id") or engine_meta.get("project_id")
     op_identifier = engine_meta.get("project_identifier") or op_project_id
 
-    # 로컬 데이터로 기본 응답 구성
+    # 로컬 데이터로 기본 응답 구성 — 상태·진척은 내부 WBS 기준(공통 산식 롤업)
+    rollup = compute_wbs_rollup(local_rows)
+    nodes = rollup["nodes"]
     local_items = []
     for r in local_rows:
         m = normalize_metadata(r.get("metadata"))
+        node = nodes.get(r.get("code")) or {}
         local_items.append({
+            "status":       m.get("status") or None,
+            "progress":     node.get("progress"),
+            "planned_progress": node.get("planned_progress"),
+            "is_leaf":      node.get("is_leaf", True),
+            "progress_source": node.get("progress_source"),
             "id":           r.get("code"),
             "subject":      f"{r.get('code','')} {r.get('name','')}".strip(),
             "code":         r.get("code"),
@@ -1027,6 +1036,7 @@ async def get_op_work_packages(project_id: str, request: Request) -> dict[str, A
         },
         "total":   len(local_items),
         "items":   local_items,
+        "summary": rollup["summary"],
         "source":  "local",
     }
 

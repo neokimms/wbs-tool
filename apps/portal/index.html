@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>KT AX WBS</title>
-    <link rel="stylesheet" href="./styles.css?v=20261029-menu2" />
+    <link rel="stylesheet" href="./styles.css?v=20261116-progress2" />
   </head>
   <body data-auth="pending">
 
@@ -195,6 +195,9 @@
                       <th>테넌트</th>
                       <th><button class="sortable-th" type="button" data-project-sort="template_key">유형 <span aria-hidden="true"></span></button></th>
                       <th><button class="sortable-th" type="button" data-project-sort="start_date">시작일 <span aria-hidden="true"></span></button></th>
+                      <th><button class="sortable-th" type="button" data-project-sort="end_date">종료일 <span aria-hidden="true"></span></button></th>
+                      <th><button class="sortable-th" type="button" data-project-sort="progress" title="진척률(공통 산식) · 오늘 기준 계획">진척률 <span aria-hidden="true"></span></button></th>
+                      <th><button class="sortable-th" type="button" data-project-sort="spi" title="SPI = 실적(EV) ÷ 계획(PV)">SPI <span aria-hidden="true"></span></button></th>
                       <th>리스크/이슈</th>
                       <th>작업</th>
                     </tr>
@@ -1404,6 +1407,8 @@
                       <th class="th-owner">담당자</th>
                       <th class="th-status">상태</th>
                       <th class="th-progress">진행률</th>
+                      <th class="th-plan" title="오늘 기준 계획 진척 (WBS 일정 기준)">계획</th>
+                      <th class="th-gap" title="실적 − 계획 (%p)">차이</th>
                       <th class="th-start">시작일</th>
                       <th class="th-end">종료일</th>
                       <th class="th-weight">가중치</th>
@@ -1835,30 +1840,30 @@
 
     <script src="./config.js"></script>
     <!-- 포털 스크립트: 클래식 스크립트로 전역 스코프를 공유 — 순서 변경 금지 (boot.js 는 항상 마지막) -->
-    <script src="./js/core-state.js?v=20261029-menu2"></script>
-    <script src="./js/guide-content.js?v=20261029-menu2"></script>
-    <script src="./js/core-utils.js?v=20261029-menu2"></script>
-    <script src="./js/dashboard.js?v=20261029-menu2"></script>
-    <script src="./js/templates-projects.js?v=20261029-menu2"></script>
-    <script src="./js/approvals-imports-sync.js?v=20261029-menu2"></script>
-    <script src="./js/settings-guide.js?v=20261029-menu2"></script>
-    <script src="./js/wbs-plan.js?v=20261029-menu2"></script>
-    <script src="./js/data-actions.js?v=20261029-menu2"></script>
-    <script src="./js/op-view.js?v=20261029-menu2"></script>
-    <script src="./js/navigation-session.js?v=20261029-menu2"></script>
-    <script src="./js/events-global.js?v=20261029-menu2"></script>
-    <script src="./js/wbs-extras.js?v=20261029-menu2"></script>
-    <script src="./js/wbs-events.js?v=20261029-menu2"></script>
-    <script src="./js/notifications.js?v=20261029-menu2"></script>
-    <script src="./js/workboard.js?v=20261029-menu2"></script>
-    <script src="./js/announcements.js?v=20261029-menu2"></script>
-    <script src="./js/risks.js?v=20261029-menu2"></script>
-    <script src="./js/project-detail.js?v=20261029-menu2"></script>
-    <script src="./js/admin-ops.js?v=20261029-menu2"></script>
-    <script src="./js/ui-shell.js?v=20261029-menu2"></script>
-    <script src="./js/notes.js?v=20261029-menu2"></script>
-    <script src="./js/meetings.js?v=20261029-menu2"></script>
-    <script src="./js/admin-users.js?v=20261029-menu2"></script>
-    <script src="./js/boot.js?v=20261029-menu2"></script>
+    <script src="./js/core-state.js?v=20261116-progress2"></script>
+    <script src="./js/guide-content.js?v=20261116-progress2"></script>
+    <script src="./js/core-utils.js?v=20261116-progress2"></script>
+    <script src="./js/dashboard.js?v=20261116-progress2"></script>
+    <script src="./js/templates-projects.js?v=20261116-progress2"></script>
+    <script src="./js/approvals-imports-sync.js?v=20261116-progress2"></script>
+    <script src="./js/settings-guide.js?v=20261116-progress2"></script>
+    <script src="./js/wbs-plan.js?v=20261116-progress2"></script>
+    <script src="./js/data-actions.js?v=20261116-progress2"></script>
+    <script src="./js/op-view.js?v=20261116-progress2"></script>
+    <script src="./js/navigation-session.js?v=20261116-progress2"></script>
+    <script src="./js/events-global.js?v=20261116-progress2"></script>
+    <script src="./js/wbs-extras.js?v=20261116-progress2"></script>
+    <script src="./js/wbs-events.js?v=20261116-progress2"></script>
+    <script src="./js/notifications.js?v=20261116-progress2"></script>
+    <script src="./js/workboard.js?v=20261116-progress2"></script>
+    <script src="./js/announcements.js?v=20261116-progress2"></script>
+    <script src="./js/risks.js?v=20261116-progress2"></script>
+    <script src="./js/project-detail.js?v=20261116-progress2"></script>
+    <script src="./js/admin-ops.js?v=20261116-progress2"></script>
+    <script src="./js/ui-shell.js?v=20261116-progress2"></script>
+    <script src="./js/notes.js?v=20261116-progress2"></script>
+    <script src="./js/meetings.js?v=20261116-progress2"></script>
+    <script src="./js/admin-users.js?v=20261116-progress2"></script>
+    <script src="./js/boot.js?v=20261116-progress2"></script>
   </body>
 </html>

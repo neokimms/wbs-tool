@@ -143,6 +143,58 @@ class ProgressConsistencyTests(unittest.TestCase):
         series = env().get("/api/reports/burndown", params={"project_id": self.pid}).body["series"]
         self.assertEqual(series[-1]["progress_pct"], 30.0)
 
+    # ── 2026-11-16 진척 현황 강화 ──────────────────────────────────────
+    def test_wbs_status_view_uses_internal_progress(self):
+        """WBS 현황(op-work-packages)이 OpenProject 값이 아닌 내부 WBS 진척·롤업을 반환."""
+        body = env().get(f"/api/projects/{self.pid}/op-work-packages").body
+        items = {i["code"]: i for i in body["items"]}
+        self.assertEqual(body["source"], "local")
+        self.assertEqual(items["P.1.1"]["progress"], 100)
+        self.assertEqual(items["P.1"]["progress"], 75)
+        self.assertFalse(items["P.1"]["is_leaf"])
+        self.assertEqual(items["P.1.1"]["planned_progress"], 100.0)
+        self.assertEqual((body["summary"]["progress_pct"], body["summary"]["spi"]), (30.0, 0.75))
+
+    def test_project_list_includes_progress_summary(self):
+        projects = {p["id"]: p for p in env().get("/api/projects").body}
+        sm = projects[self.pid]["progress_summary"]
+        self.assertEqual((sm["progress_pct"], sm["planned_pct"], sm["spi"]), (30.0, 40.0, 0.75))
+        self.assertTrue(sm["has_items"])
+        self.assertIn("end_date", projects[self.pid])
+
+    def test_progress_trend_planned_and_actual(self):
+        t = env().get(f"/api/projects/{self.pid}/progress-trend").body
+        self.assertEqual(t["actual"][-1]["pct"], 30.0)
+        self.assertEqual(t["actual"][-1]["date"], t["today"])
+        self.assertGreaterEqual(len(t["planned"]), 3)
+        pcts = [p["pct"] for p in t["planned"]]
+        self.assertEqual(pcts, sorted(pcts))                 # 계획선은 단조 증가
+        self.assertLess(pcts[0], 5.0)                         # 시작일(1일차 포함 산식)
+        self.assertEqual(pcts[-1], 100.0)
+        self.assertEqual((t["current"]["planned_pct"], t["current"]["spi"]), (40.0, 0.75))
+
+    def test_snapshot_updates_on_progress_change(self):
+        e = env()
+        e.patch(f"/api/projects/{self.pid}/work-items/P.1.2", {"progress": 80})
+        try:
+            last = e.get(f"/api/projects/{self.pid}/progress-trend").body["actual"][-1]
+            self.assertEqual(last["pct"], 36.0)   # (20*100 + 20*80) / 100
+        finally:
+            e.patch(f"/api/projects/{self.pid}/work-items/P.1.2", {"progress": 50})
+        self.assertEqual(e.get(f"/api/projects/{self.pid}/progress-trend").body["actual"][-1]["pct"], 30.0)
+
+    def test_weekly_excel_has_progress_columns(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        r = env().get("/api/reports/weekly-excel")
+        ws = load_workbook(BytesIO(r.body))["프로젝트 현황"]
+        headers = [c.value for c in ws[1]]
+        for h in ("종료일", "진척률(%)", "계획(%)", "차이(%p)", "SPI", "지연 작업"):
+            self.assertIn(h, headers)
+        row = next(row for row in ws.iter_rows(min_row=2, values_only=True) if row[0] == "[TEST] 진척 산식")
+        col = {h: i for i, h in enumerate(headers)}
+        self.assertEqual((row[col["진척률(%)"]], row[col["계획(%)"]], row[col["SPI"]]), (30.0, 40.0, 0.75))
+
 
 class HierarchyApiTests(unittest.TestCase):
     @classmethod

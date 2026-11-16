@@ -35,7 +35,8 @@ from app.schemas import (
 from app.services.approvals import fetch_latest_project_baseline
 from app.services.projects import fetch_project_operation_policy, fetch_tenant_project
 from app.services.reports import resource_identity_key
-from app.services.wbs import fetch_project_rollup
+from app.services.progress import upsert_progress_snapshots
+from app.services.wbs import fetch_project_rollup, fetch_rollups_for_projects
 
 router = APIRouter()
 
@@ -98,7 +99,26 @@ async def list_projects(request: Request) -> list[dict[str, Any]]:
                 tid,
                 safe_uuid(user.get("id")),
             )
-    return [normalize_record(record) for record in records]
+        # 목록에 진척 요약(공통 산식) 포함 + 오늘 진척 스냅샷 누적(추이 차트용)
+        rollups = await fetch_rollups_for_projects(connection, [r["id"] for r in records])
+        await upsert_progress_snapshots(connection, rollups)
+    out = []
+    for record in records:
+        item = normalize_record(record)
+        meta = normalize_metadata(item.get("metadata"))
+        sm = (rollups.get(str(record["id"])) or {}).get("summary") or {}
+        item["end_date"] = meta.get("end_date")
+        item["progress_summary"] = {
+            "progress_pct": sm.get("progress_pct", 0.0),
+            "planned_pct": sm.get("planned_pct", 0.0),
+            "spi": sm.get("spi"),
+            "leaf_count": sm.get("leaf_count", 0),
+            "done_leaf_count": sm.get("done_leaf_count", 0),
+            "delayed_leaf_count": sm.get("delayed_leaf_count", 0),
+            "has_items": bool(sm.get("item_count")),
+        }
+        out.append(item)
+    return out
 
 
 @router.post("/api/projects", status_code=201)

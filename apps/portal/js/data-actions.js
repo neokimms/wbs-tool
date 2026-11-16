@@ -989,7 +989,7 @@ function showAppSkeletons() {
   if (!state.currentUser) return;
   document.body.dataset.loading = "true";
   const projectRows = document.querySelector("#projectRows");
-  if (projectRows) projectRows.innerHTML = skeletonRows(8, 5);
+  if (projectRows) projectRows.innerHTML = skeletonRows(11, 5);
 
   const approvals = document.querySelector("#approvalPipelineList");
   if (approvals) {

@@ -16,6 +16,7 @@ from app.core.config import EXCEL_COLUMNS, EXCEL_MEDIA_TYPE, IMPORT_JOB_RETURNIN
 from app.core.db import get_pool, normalize_record, safe_uuid
 from app.core.security import ensure_project_mutate_role, require_mutating_role
 from app.schemas import WbsImportValidation
+from app.services.progress import record_project_snapshot
 from app.services.projects import ensure_project_status_allowed, fetch_tenant_project
 from app.services.wbs import (
     assign_missing_wbs_codes,
@@ -388,6 +389,7 @@ async def apply_import_to_project(project_id: str, job_id: str, request: Request
                 rows=rows,
                 source_import_job_id=import_job_id,
             )
+            await record_project_snapshot(connection, parsed_project_id)  # 진척 추이(오늘) 갱신
             record = await connection.fetchrow(
                 """
                 UPDATE wbs_projects

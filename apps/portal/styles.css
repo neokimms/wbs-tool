@@ -11029,3 +11029,54 @@ body.sidebar-collapsed .nav-group-title {
 .sidebar.collapsed .nav-group:first-child .nav-group-title,
 body.sidebar-collapsed .nav-group:first-child .nav-group-title { display: none; }
 @media print { .nav-group-title { display: none; } }
+
+/* ══ 진척 현황 강화 (2026-11-16) — 계획 대비 실적·차이·추이 ══ */
+.plan-gap { font-weight: 700; font-size: 0.74rem; white-space: nowrap; }
+.plan-gap.gap-good { color: var(--green, #1f9d55); }
+.plan-gap.gap-warn { color: var(--amber, #b7791f); }
+.plan-gap.gap-bad  { color: var(--red, #d92d20); }
+.td-plan, .td-gap { font-size: 0.78rem; text-align: center; white-space: nowrap; }
+.wbs-plan-sub { margin-top: 2px; font-size: 0.68rem; color: var(--text-muted); white-space: nowrap; }
+
+/* 프로젝트 목록 진척 칸 */
+.project-progress-cell { display: grid; gap: 4px; min-width: 150px; }
+.project-progress-cell .kpi-progress-bar { position: relative; overflow: visible; }
+.kpi-plan-marker { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); opacity: 0.55; border-radius: 1px; }
+.project-progress-text { font-size: 0.76rem; white-space: nowrap; }
+.project-delay-badge { margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; color: var(--red, #d92d20); background: rgba(217, 45, 32, 0.1); }
+
+/* 프로젝트 상세 — 진척 추이(S-커브) */
+.pd-trend { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pd-trend-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pd-trend-head .kpi-section-label { margin: 0; }
+.pd-trend-legend { display: flex; gap: 14px; font-size: 0.74rem; color: var(--text-muted); }
+.pd-trend-legend span::before { content: ""; display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid; }
+.pd-trend-legend .lg-planned::before { border-top: 2px dashed var(--text-muted); }
+.pd-trend-legend .lg-actual::before { border-top-color: var(--c-ms-blue, #0071e3); }
+.pd-trend-legend .lg-today::before { border-top: 2px dotted var(--red, #d92d20); }
+.pd-trend-summary { display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0 4px; font-size: 0.8rem; color: var(--text-muted); }
+.pd-trend-summary strong { color: var(--text); }
+.pd-trend-svg { width: 100%; height: auto; display: block; }
+.pd-trend-svg .tr-grid { stroke: var(--line); stroke-width: 1; }
+.pd-trend-svg .tr-axis-line, .pd-trend-svg .tr-tick { stroke: var(--text-muted); stroke-width: 1; opacity: 0.6; }
+.pd-trend-svg .tr-axis { fill: var(--text-muted); font-size: 10px; }
+.pd-trend-svg .tr-planned { fill: none; stroke: var(--text-muted); stroke-width: 2; stroke-dasharray: 6 4; }
+.pd-trend-svg .tr-actual { fill: none; stroke: var(--c-ms-blue, #0071e3); stroke-width: 2.5; stroke-linejoin: round; }
+.pd-trend-svg .tr-actual-dot { fill: var(--c-ms-blue, #0071e3); stroke: var(--surface); stroke-width: 1.5; }
+.pd-trend-svg .tr-today { stroke: var(--red, #d92d20); stroke-width: 1.5; stroke-dasharray: 2 3; }
+.pd-trend-svg .tr-label { fill: var(--c-ms-blue, #0071e3); font-size: 11px; font-weight: 700; }
+.pd-trend-note { margin: 6px 0 0; font-size: 0.74rem; color: var(--text-muted); }
+.kpi-good { color: var(--green); }
+.kpi-warn { color: var(--amber); }
+.kpi-bad  { color: var(--red); }
+.wbs-pro-table .th-plan, .wbs-pro-table .th-gap { width: 72px; min-width: 64px; text-align: center; }
+.op-view .wbs-pro-table .th-start, .op-view .wbs-pro-table .th-end { width: 112px; min-width: 104px; }
+#projectRows td:nth-child(6), #projectRows td:nth-child(7), #projectRows td:nth-child(9) { white-space: nowrap; }
+.project-delay-badge { display: inline-block; }
+/* 프로젝트 드로어 — 진척 현황 */
+.drawer-progress-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.drawer-progress-grid > div { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-muted, transparent); }
+.drawer-progress-grid span { font-size: 0.7rem; color: var(--text-muted); }
+.drawer-progress-grid strong { font-size: 1.05rem; }
+.drawer-trend .pd-trend-summary { display: none; }
+.drawer-trend-legend { justify-content: flex-end; margin-top: 4px; }

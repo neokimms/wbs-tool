@@ -33,6 +33,7 @@ from app.schemas import WbsItemsBatch, WorkItemUpdate
 from app.services.agile import _wbs_to_agile_status
 from app.services.approvals import baseline_summary, fetch_latest_project_baseline
 from app.services.meetings import _scan_action_item_alerts
+from app.services.progress import build_progress_trend, record_project_snapshot, upsert_progress_snapshots
 from app.services.projects import ensure_project_status_allowed, fetch_tenant_project
 from app.services.wbs import (
     assign_missing_wbs_codes,
@@ -293,7 +294,31 @@ async def get_project_progress(project_id: str, request: Request) -> dict[str, A
     async with get_pool(request).acquire() as connection:
         await fetch_tenant_project(connection, request, parsed_id)
         rollup = await fetch_project_rollup(connection, parsed_id, as_of)
+        if as_of is None:
+            await upsert_progress_snapshots(connection, {str(parsed_id): rollup})
     return rollup
+
+
+@router.get("/api/projects/{project_id}/progress-trend")
+async def get_project_progress_trend(project_id: str, request: Request) -> dict[str, Any]:
+    """진척 추이(S-커브): 계획선(WBS 일정 기준) + 실적선(일별 스냅샷)."""
+    parsed_id = safe_uuid(project_id)
+    if not parsed_id:
+        raise HTTPException(status_code=400, detail="Invalid project id")
+    async with get_pool(request).acquire() as connection:
+        project = await fetch_tenant_project(connection, request, parsed_id)
+        await record_project_snapshot(connection, parsed_id)
+        rows = await fetch_project_wbs_items(connection, parsed_id)
+        snapshots = await connection.fetch(
+            """
+            SELECT snapshot_date, total_weight, earned_weight, metadata
+            FROM wbs_progress_snapshots
+            WHERE project_id = $1
+            ORDER BY snapshot_date
+            """,
+            parsed_id,
+        )
+    return build_progress_trend(dict(project), rows, [normalize_record(r) for r in snapshots])
 
 
 @router.get("/api/wbs/rules")
@@ -436,6 +461,7 @@ async def update_project_work_item(
                 metadata,
             )
             await connection.execute("UPDATE wbs_projects SET updated_at = now() WHERE id = $1", parsed_id)
+            await record_project_snapshot(connection, parsed_id)  # 진척 추이(오늘) 갱신
 
             # WBS 저장 시 연결된 Agile 항목 상태/담당자 즉시 반영 (source='wbs'만)
             agile_status = _wbs_to_agile_status(metadata.get("status"))
@@ -707,6 +733,7 @@ async def save_project_wbs_items(
                 rows=rows,
                 source_import_job_id=None,
             )
+            await record_project_snapshot(connection, parsed_id)  # 진척 추이(오늘) 갱신
 
             # ── WBS 버전 정보를 프로젝트 metadata에 기록 ──────────────
             proj_meta  = normalize_metadata(project.get("metadata"))

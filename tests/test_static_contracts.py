@@ -407,6 +407,25 @@ class AzureCompatibleMigrationTests(unittest.TestCase):
             self.assertNotIn("uuid_generate_v4", sql, path.name)
 
 
+class ProgressVisibilityContractTests(unittest.TestCase):
+    """진척 현황 화면 계약 (2026-11-16): WBS 현황 내부 진척, 목록 진척 칸, 추이 차트, 계획 대비 차이."""
+
+    def test_wbs_status_view_reads_internal_progress(self):
+        op_view = (ROOT / "apps/portal/js/op-view.js").read_text(encoding="utf-8")
+        self.assertNotRegex(op_view, r"r\.op_(status|progress)\b")   # 화면은 opRowStatus/opRowProgress 로만 읽음
+        for snippet in ("state.opViewSummary", "isOpLeafRow", "planned_progress", "td-gap"):
+            self.assertIn(snippet, op_view)
+
+    def test_project_list_progress_columns(self):
+        for snippet in ('data-project-sort="end_date"', 'data-project-sort="progress"', 'data-project-sort="spi"'):
+            self.assertIn(snippet, PORTAL_HTML)
+        self.assertIn("renderProjectProgressCell", PORTAL_JS)
+
+    def test_trend_chart_and_plan_gap(self):
+        for snippet in ("/progress-trend", "renderProgressTrendSvg", "wbsPlanGapHtml", "wbsPlannedPct"):
+            self.assertIn(snippet, PORTAL_JS)
+
+
 class SidebarMenuGroupTests(unittest.TestCase):
     """좌측 메뉴: 그룹(개요/계획/실행/통제·협업/관리)·메뉴명·순서 계약 (2026-10-29)."""
 

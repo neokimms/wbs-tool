@@ -461,22 +461,49 @@ async def report_weekly_excel(request: Request, from_date: str | None = None, to
     ws.title = "프로젝트 현황"
     hdr_fill = PatternFill("solid", fgColor="0071E3")
     hdr_font = Font(bold=True, color="FFFFFF")
-    headers = ["프로젝트명", "담당자", "유형", "상태", "시작일", "OpenProject ID"]
+    headers = ["프로젝트명", "담당자", "유형", "상태", "시작일", "종료일",
+               "진척률(%)", "계획(%)", "차이(%p)", "SPI", "지연 작업", "OpenProject ID"]
     for col, h in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=h)
         cell.fill = hdr_fill
         cell.font = hdr_font
         cell.alignment = Alignment(horizontal="center")
+    # 진척 요약 — 대시보드·프로젝트 상세와 같은 공통 산식(compute_wbs_rollup)
+    weekly_rollups = {}
+    if projects:
+        async with get_pool(request).acquire() as connection:
+            weekly_rollups = await fetch_rollups_for_projects(connection, [p["id"] for p in projects])
+    red_font = Font(bold=True, color="D92D20")
+    amber_font = Font(bold=True, color="B7791F")
     for r_idx, p in enumerate(projects, 2):
         meta = normalize_metadata(p.get("metadata") or {})
+        sm = (weekly_rollups.get(str(p["id"])) or {}).get("summary") or {}
+        has_items = bool(sm.get("item_count"))
+        progress = sm.get("progress_pct") if has_items else None
+        planned = sm.get("planned_pct") if has_items else None
+        spi = sm.get("spi") if has_items else None
         ws.cell(row=r_idx, column=1, value=p["name"])
         ws.cell(row=r_idx, column=2, value=p["owner"])
         ws.cell(row=r_idx, column=3, value=p["template_key"])
         ws.cell(row=r_idx, column=4, value=p["status"])
         ws.cell(row=r_idx, column=5, value=str(p["start_date"]) if p.get("start_date") else "")
-        ws.cell(row=r_idx, column=6, value=p.get("openproject_project_id") or "")
-    for col in range(1, 7):
-        ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = 22
+        ws.cell(row=r_idx, column=6, value=meta.get("end_date") or "")
+        ws.cell(row=r_idx, column=7, value=progress)
+        ws.cell(row=r_idx, column=8, value=planned)
+        gap_cell = ws.cell(row=r_idx, column=9, value=round(progress - planned, 1) if has_items else None)
+        spi_cell = ws.cell(row=r_idx, column=10, value=spi)
+        delayed_cell = ws.cell(row=r_idx, column=11, value=sm.get("delayed_leaf_count") if has_items else None)
+        ws.cell(row=r_idx, column=12, value=p.get("openproject_project_id") or "")
+        if spi is not None:
+            spi_cell.font = red_font if spi < 0.8 else amber_font if spi < 1 else Font(bold=True, color="1F9D55")
+        if has_items and progress - planned < 0:
+            gap_cell.font = red_font
+        if has_items and sm.get("delayed_leaf_count"):
+            delayed_cell.font = red_font
+    widths = [28, 14, 16, 12, 12, 12, 11, 10, 10, 8, 10, 16]
+    for col, w in enumerate(widths, 1):
+        ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = w
+    ws.freeze_panes = "B2"
 
     # ── 시트 2: 승인 이력
     ws2 = wb.create_sheet("승인 이력")

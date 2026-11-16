@@ -46,6 +46,7 @@ async function loadOpViewProject(projectId) {
   }
   state.opViewProjectId = projectId;
   state.opViewRows = [];
+  state.opViewSummary = null;
 
   const sourceEl = document.querySelector("#opViewSource");
   if (sourceEl) { sourceEl.hidden = false; sourceEl.textContent = "로딩 중…"; sourceEl.className = "status-pill attention"; }
@@ -53,6 +54,7 @@ async function loadOpViewProject(projectId) {
   try {
     const data = await request(`/api/projects/${encodeURIComponent(projectId)}/op-work-packages`);
     state.opViewRows = data.items || [];
+    state.opViewSummary = data.summary || null;   // 공통 산식 진척 요약(내부 WBS)
     if (sourceEl) {
       sourceEl.textContent = data.source === "openproject" ? "OpenProject" : "로컬 데이터";
       sourceEl.className   = `status-pill ${data.source === "openproject" ? "stable" : "attention"}`;
@@ -100,17 +102,17 @@ function renderOpAssignee() {
 
   // owner / assignee 기준 그룹핑
   const groups = new Map();
-  rows.forEach((r) => {
+  rows.filter(isOpLeafRow).forEach((r) => {
     const owner = r.assignee || r.owner || "미배정";
     if (!groups.has(owner)) groups.set(owner, { total:0, done:0, inprogress:0, delayed:0, progressSum:0, items:[] });
     const g = groups.get(owner);
     g.total++;
     g.items.push(r);
-    const st = r.op_status || "";
+    const st = opRowStatus(r);
     if (st === "완료") g.done++;
-    else if (st === "진행 중") g.inprogress++;
-    if (r.finish_date && new Date(r.finish_date) < today && st !== "완료") g.delayed++;
-    g.progressSum += (r.op_progress ?? 0);
+    else if (st === "진행중") g.inprogress++;
+    if (isOpRowDelayed(r)) g.delayed++;
+    g.progressSum += opRowProgress(r);
   });
 
   const sorted = [...groups.entries()].sort((a, b) => b[1].total - a[1].total);
@@ -162,12 +164,9 @@ function renderOpDelayed() {
   }
 
   const today = new Date(); today.setHours(0,0,0,0);
-  const delayed = rows.filter((r) => {
-    if (!r.finish_date) return false;
-    const end = new Date(r.finish_date);
-    const st  = r.op_status || "";
-    return end < today && st !== "완료";
-  }).sort((a, b) => new Date(a.finish_date) - new Date(b.finish_date));
+  // 최하위 작업 기준(상위 항목은 하위 롤업이므로 중복 집계하지 않음)
+  const delayed = rows.filter((r) => isOpLeafRow(r) && r.finish_date && isOpRowDelayed(r))
+    .sort((a, b) => new Date(a.finish_date) - new Date(b.finish_date));
 
   if (!delayed.length) {
     wrap.innerHTML = `<div class="wbs-board-empty" style="color:var(--green)"><strong>✅ 지연 항목 없음</strong><span>모든 항목이 기한 내 진행 중입니다.</span></div>`;
@@ -189,14 +188,15 @@ function renderOpDelayed() {
           <th class="center">종료 예정일</th>
           <th class="center">지연 일수</th>
           <th class="center">진행률</th>
+          <th class="center">계획</th>
           <th class="center">상태</th>
         </tr>
       </thead>
       <tbody>
         ${delayed.map((r) => {
           const days = dayDiff(r.finish_date);
-          const pct  = r.op_progress ?? 0;
-          const st   = r.op_status || "미시작";
+          const pct  = opRowProgress(r);
+          const st   = opRowStatus(r);
           return `<tr>
             <td><code style="font-size:0.76rem">${escapeHtml(r.code || "-")}</code></td>
             <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name || r.subject || "-")}</td>
@@ -204,6 +204,7 @@ function renderOpDelayed() {
             <td class="center" style="color:var(--red);font-weight:600">${r.finish_date}</td>
             <td class="center"><span class="op-count-badge delayed">+${days}일</span></td>
             <td class="center">${pct}%</td>
+            <td class="center">${r.planned_progress != null ? Math.round(r.planned_progress) + "%" : "-"}</td>
             <td class="center"><span class="status-pill critical" style="font-size:0.72rem">${escapeHtml(st)}</span></td>
           </tr>`;
         }).join("")}
@@ -214,7 +215,9 @@ function renderOpDelayed() {
 /* ── 작업패키지 테이블 렌더링 ─────────────────── */
 /* OP 상태 색상 매핑 (WBS 계획 STATUS_STYLE과 동일한 방식) */
 const OP_STATUS_COLOR = {
+  "대기":    { bg: "#f3f4f6", color: "#6b7280" },
   "미시작":  { bg: "#f3f4f6", color: "#6b7280" },
+  "진행중":  { bg: "#dbeafe", color: "#1d4ed8" },
   "진행 중": { bg: "#dbeafe", color: "#1d4ed8" },
   "완료":    { bg: "#dcfce7", color: "#15803d" },
   "지연":    { bg: "#fee2e2", color: "#dc2626" },
@@ -245,7 +248,7 @@ function renderOpWorkPackages() {
     const name = (r.name || r.subject || "").toLowerCase();
     const code = (r.code || "").toLowerCase();
     const type = r.item_type || r.op_type || "작업";
-    const st   = r.op_status || "미시작";
+    const st   = opRowStatus(r);
     return (!q  || name.includes(q) || code.includes(q))
         && (!tf || type === tf)
         && (!sf || st === sf);
@@ -254,7 +257,7 @@ function renderOpWorkPackages() {
   if (count) count.textContent = `${filtered.length}개`;
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr class="wbs-empty-row"><td colspan="8"><strong>${
+    tbody.innerHTML = `<tr class="wbs-empty-row"><td colspan="10"><strong>${
       state.opViewProjectId ? "항목 없음" : "프로젝트를 선택하세요"
     }</strong></td></tr>`;
     return;
@@ -297,15 +300,17 @@ function renderOpWorkPackages() {
     const hasChildren = children.length > 0;
 
     // 상태 스타일 — WBS 계획와 동일한 STATUS_STYLE 사용
-    const status   = r.op_status || "미시작";
-    const sc       = OP_STATUS_COLOR[status] || OP_STATUS_COLOR["미시작"];
+    const status   = opRowStatus(r);
+    const sc       = OP_STATUS_COLOR[status] || OP_STATUS_COLOR["대기"];
     const isDone   = status === "완료";
 
-    // 진척률 (null=미설정, 0=0%, >0=실제)
-    const rawPct   = r.op_progress;
-    const hasPct   = rawPct != null && rawPct > 0;
-    const pct      = rawPct ?? 0;
+    // 진척률 — 내부 WBS 공통 산식(상위 항목은 하위 가중 롤업 Σ)
+    const pct      = opRowProgress(r);
+    const isRollup = r.is_leaf === false;
     const pctCls   = isDone ? "done" : "";
+    const plan     = r.planned_progress != null ? Math.round(r.planned_progress) : null;
+    const gap      = plan != null ? Math.round(pct - plan) : null;
+    const gapCls   = gap == null ? "" : gap < -10 ? "gap-bad" : gap < 0 ? "gap-warn" : "gap-good";
 
     // 담당자
     const owner    = r.assignee || r.owner || "";
@@ -341,11 +346,13 @@ function renderOpWorkPackages() {
         <td class="td-progress">
           <div class="wbs-progress-cell">
             <div class="wbs-pro-progress-bar">
-              <div class="wbs-pro-progress-fill ${pctCls}" style="width:${hasPct ? pct : 0}%"></div>
+              <div class="wbs-pro-progress-fill ${pctCls}" style="width:${pct}%"></div>
             </div>
-            <span class="wbs-progress-pct">${hasPct ? pct + "%" : "-"}</span>
+            <span class="wbs-progress-pct"${isRollup ? ' title="하위 작업 가중 합산(자동 계산)"' : ""}>${pct}%${isRollup ? '<span class="wbs-rollup-mark">Σ</span>' : ""}</span>
           </div>
         </td>
+        <td class="td-plan">${plan != null ? `${plan}%` : '<span class="u-text-muted-78">-</span>'}</td>
+        <td class="td-gap">${gap != null ? `<span class="plan-gap ${gapCls}" title="실적 − 계획">${gap > 0 ? "+" : ""}${gap}%p</span>` : '<span class="u-text-muted-78">-</span>'}</td>
         <td class="u-text-muted-78">${escapeHtml(r.start_date || "-")}</td>
         <td class="u-text-muted-78">${escapeHtml(r.finish_date || "-")}</td>
         <td class="td-weight">
@@ -487,7 +494,7 @@ function renderOpGantt() {
       const clipL = sRaw < minDate, clipR = eRaw > maxDate;
       const left  = Math.max(0, ((sDate - minDate) / 86400000 / totalDays * 100));
       const width = Math.min(100 - left, Math.max(0.3, ((eDate - sDate) / 86400000 + 1) / totalDays * 100));
-      const progress = r.op_progress ?? null;
+      const progress = opRowProgress(r);
 
       if (isMile) {
         barHtml = `<div class="op-gantt-diamond" style="left:${left.toFixed(2)}%" title="${escapeHtml(r.name || "")}"></div>`;
@@ -614,22 +621,28 @@ function renderOpViewSummary() {
     return;
   }
 
-  const done = rows.filter((row) => opRowStatus(row) === "완료").length;
-  const active = rows.filter(isOpRowInProgressWindow).length;
-  const delayed = rows.filter(isOpRowDelayed).length;
-  const avgProgress = rows.length
-    ? Math.round(rows.reduce((sum, row) => sum + opRowProgress(row), 0) / rows.length)
-    : 0;
+  // 집계는 최하위 작업 기준, 진척률·계획·SPI 는 서버 공통 산식(대시보드·프로젝트 상세와 동일)
+  const leaves = rows.filter(isOpLeafRow);
+  const done = leaves.filter((row) => opRowStatus(row) === "완료").length;
+  const active = leaves.filter(isOpRowInProgressWindow).length;
+  const delayed = leaves.filter(isOpRowDelayed).length;
+  const sm = state.opViewSummary;
+  const progressPct = sm ? Number(sm.progress_pct || 0) : (leaves.length
+    ? Math.round(leaves.reduce((sum, row) => sum + opRowProgress(row), 0) / leaves.length) : 0);
+  const plannedPct = sm ? Number(sm.planned_pct || 0) : null;
+  const spi = sm ? sm.spi : null;
+  const spiCls = spi == null ? "" : spi >= 1 ? "kpi-good" : spi >= 0.8 ? "kpi-warn" : "kpi-bad";
   const mode = DELIVERY_MODE_LABELS[projectDeliveryMode(project)] || "Waterfall";
   const linked = project.openproject_project_id ? "외부 연동됨" : "내부 WBS";
 
   wrap.innerHTML = `
-    <div class="workboard-alert"><strong>${rows.length}</strong><span>전체 WBS 항목</span></div>
+    <div class="workboard-alert"><strong>${leaves.length}</strong><span>작업(최하위) / 전체 ${rows.length}</span></div>
     <div class="workboard-alert"><strong>${active}</strong><span>진행중</span></div>
     <div class="workboard-alert"><strong>${done}</strong><span>완료</span></div>
     <div class="workboard-alert ${delayed ? "overdue" : ""}"><strong>${delayed}</strong><span>지연/기한 초과</span></div>
-    <div class="workboard-alert"><strong>${avgProgress}%</strong><span>평균 진행률</span></div>
-    <div class="workboard-alert"><strong>${escapeHtml(mode)}</strong><span>${escapeHtml(linked)}</span></div>`;
+    <div class="workboard-alert" title="진척률 = Σ(가중치×진척)/Σ가중치 (최하위 작업 기준) — 대시보드·프로젝트 상세와 동일">
+      <strong>${progressPct}%</strong><span>진척률${plannedPct != null ? ` · 계획 ${plannedPct}%` : ""}</span></div>
+    <div class="workboard-alert" title="SPI = 실적(EV) ÷ 계획(PV)"><strong class="${spiCls}">${spi != null ? Number(spi).toFixed(2) : "—"}</strong><span>SPI · ${escapeHtml(mode)} · ${escapeHtml(linked)}</span></div>`;
 }
 
 /* ── origin/main 이식: WBS 현황 요약 의존 헬퍼 ── */
@@ -656,9 +669,20 @@ function normalizeWbsStatus(value) {
 function opRowMeta(row) {
   return normalizeTaskMetadata(row?.metadata);
 }
+function isOpLeafRow(row) {
+  return row?.is_leaf !== false;
+}
 function opRowStatus(row) {
   const meta = opRowMeta(row);
-  return normalizeWbsStatus(meta.status || row?.status || row?.op_status);
+  const explicit = meta.status || row?.status || row?.op_status;
+  // 상위 항목(롤업)·상태 미입력 항목은 진척값으로 상태를 판단 — 하위 실적이 바로 반영되도록
+  if (row?.is_leaf === false || !explicit) {
+    const p = Number(row?.progress ?? row?.op_progress);
+    if (Number.isFinite(p) && p >= 100) return "완료";
+    if (Number.isFinite(p) && p > 0) return "진행중";
+    return explicit ? normalizeWbsStatus(explicit) : "대기";
+  }
+  return normalizeWbsStatus(explicit);
 }
 function opRowProgress(row) {
   const meta = opRowMeta(row);
