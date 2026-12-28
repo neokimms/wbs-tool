@@ -14,10 +14,10 @@ PostgreSQL을 데이터베이스 표준으로, 자체 확장 레이어(wbs-api +
 - 포털: http://localhost:3010 (Docker: `wbstoolagent-wbs-portal-1`)
 - API: http://localhost:8000 (Docker: `wbstoolagent-wbs-api-1`)
 - DB: PostgreSQL 17 (Docker: `wbstoolagent-postgres-1`)
-- OpenProject CE 17: http://localhost:8080 (Docker: `wbstoolbyclaude-openproject-1`)
+- OpenProject CE 17: http://localhost:8080 (Docker: `wbstoolagent-openproject-1`, `docker compose -p wbstoolagent --profile openproject up -d --no-deps memcached openproject`)
 
 **기본 계정**
-- admin / (로컬 `.env` 또는 비밀 관리 도구 참조 — 저장소에 평문 기록 금지)
+- 관리자 계정·비밀번호: `.env` 또는 팀 비밀 저장소 참조 (저장소에 평문 기재 금지)
 
 ---
 
@@ -74,6 +74,8 @@ PostgreSQL  ← 단일 데이터베이스 (wbs_platform + openproject DB)
 프로젝트 현황
 WBS 현황      ← OpenProject 동기화 뷰 (작업패키지 + 간트)
 WBS 관리      ← WBS CRUD (Professional Table, Phase 1 기능 포함)
+작업 현황      ← 내 작업 + 내 Action Item
+회의·Action Item ← 회의록 + Action Item(담당자·기한·상태, WBS/이슈 연결)
 표준/일반 WBS 관리
 설정          ← 6개 탭: 플랫폼설정·승인이력·운영점검·사용자·감사로그·OpenProject
 사용자 가이드
@@ -83,21 +85,44 @@ WBS 관리      ← WBS CRUD (Professional Table, Phase 1 기능 포함)
 
 ## 개발 워크플로우
 
+### 백엔드 코드 구조 (2026-10 리팩토링)
+```
+services/wbs-api/app/
+├─ main.py        앱 생성·미들웨어·lifespan·라우터 등록만
+├─ core/          config(환경변수·상수) · db · security(인증·RBAC·테넌트) · audit · notify
+├─ schemas.py     Pydantic 요청 모델
+├─ domain/        wbs_rules.py (진척 롤업·SPI·계층 규칙 — 순수 함수)
+├─ services/      projects · wbs · meetings · approvals · excel · reports · pm_engine · agile
+├─ routers/       auth · users · settings · system · reports · templates · imports · projects
+│                 wbs · pm_engine · approvals · agile · risks · notifications · notes · meetings
+└─ migrate.py     Helm migration Job (migrations/*.sql 전체 적용)
+```
+의존 방향: routers → services → core (역방향 import 금지). 새 엔드포인트는 해당 routers/*.py 에 `@router.<method>` 로 추가.
+
+### 검증 (변경 후 필수)
+```bash
+./scripts/dev-verify.sh          # 재빌드 + 격리 DB(wbs_test) API 동작 테스트 + 정적 계약 테스트 → outputs/verify.log
+SKIP_BUILD=1 ./scripts/dev-verify.sh
+```
+
 ### 코드 변경 후 배포
 ```bash
 # 포털 파일 배포
-docker cp apps/portal/index.html wbstoolagent-wbs-portal-1:/usr/share/nginx/html/index.html
-docker cp apps/portal/app.js     wbstoolagent-wbs-portal-1:/usr/share/nginx/html/app.js
-docker cp apps/portal/styles.css wbstoolagent-wbs-portal-1:/usr/share/nginx/html/styles.css
+docker cp apps/portal/. wbstoolagent-wbs-portal-1:/usr/share/nginx/html/
 docker exec wbstoolagent-wbs-portal-1 nginx -s reload
 
 # API 변경 배포
-docker cp services/wbs-api/app/main.py wbstoolagent-wbs-api-1:/app/app/main.py
+# (권장) ./scripts/dev-verify.sh 로 재빌드·검증. 수동 반영 시:
+docker cp services/wbs-api/app/. wbstoolagent-wbs-api-1:/app/app/
 docker restart wbstoolagent-wbs-api-1
 ```
 
 ### 캐시 버스팅
-`index.html`의 `styles.css?v=` 및 `app.js?v=` 버전 문자열 갱신 필요.
+`index.html`의 `styles.css?v=` 및 `js/*.js?v=` 버전 문자열 갱신 필요. 새 화면 스크립트는 `boot.js` 앞에 추가.
+
+### 스타일 규칙
+- 색상: `:root` 토큰(`--blue`, `--c-green-100` 등 상태 팔레트) 사용 — 새 하드코딩 HEX 금지
+- 반복 인라인 style 대신 `u-*` 유틸리티 클래스 (`u-span-all`, `u-text-muted` …)
 
 ### 검증 순서
 1. `node -e "new Function(js)"` — JS 구문 확인
@@ -127,6 +152,18 @@ docker restart wbstoolagent-wbs-api-1
 | 코멘트 스레드 | ✅ |
 
 ---
+
+## PM 핵심 규칙 (2026-10 적용)
+
+| 규칙 | 위치 | 내용 |
+|------|------|------|
+| 진척률 공통 산식 | `services/wbs-api/app/wbs_rules.py` `compute_wbs_rollup()` | 최하위 작업만 입력, 상위는 leaf 가중 롤업. 모든 화면(대시보드·상세·히트맵·주간보고·번다운)은 이 함수만 사용 |
+| SPI | 同 | EV ÷ PV, 계획 일정(시작~종료) 선형 기준. PV=0이면 None |
+| 계층 규칙 | `validate_hierarchy()` | 최대 깊이 `WBS_MAX_DEPTH`(기본 5), 부모-자식 유형 규칙. `WBS_HIERARCHY_MODE=strict/warn/off` |
+| 프로젝트 역할 | `main.py` `PROJECT_ROLES` | admin(관리자)·pm·pmo=편집 / member·reviewer=협업 / viewer=열람. 멤버 관리=admin·pm |
+| 회의·Action Item | migration `016_meetings_action_items.sql` | `/api/projects/{id}/meetings`, `/api/projects/{id}/action-items`, `/api/me/action-items` |
+
+포털 JS는 `apps/portal/js/*.js` 화면별 파일(클래식 스크립트, 전역 스코프 공유 — `index.html` 로드 순서 유지, `boot.js` 항상 마지막). 진척 롤업은 `computeWbsRollupMap()`이 서버 산식과 동일하게 계산.
 
 ## 디자인 시스템 요약
 
@@ -163,7 +200,7 @@ docker restart wbstoolagent-wbs-api-1
 
 ```
 OPENPROJECT_BASE_URL=http://openproject (Docker 내부)
-OPENPROJECT_API_TOKEN=<REDACTED — 로컬 .env 또는 비밀 관리 도구 참조>
+OPENPROJECT_API_TOKEN=<.env 참조 — 저장소에 커밋 금지>
 OPENPROJECT_SYNC_ENABLED=true
 OPENPROJECT_AUTH_MODE=basic
 PM_ENGINE_ADAPTER=openproject

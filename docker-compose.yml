@@ -72,7 +72,7 @@ services:
       WBS_LOGIN_ALIASES_JSON: ${WBS_LOGIN_ALIASES_JSON:-}
       WBS_AUDIT_RETENTION_DAYS: ${WBS_AUDIT_RETENTION_DAYS:-365}
       WBS_RUN_MIGRATIONS_ON_STARTUP: ${WBS_RUN_MIGRATIONS_ON_STARTUP:-true}
-      MULTITENANCY_ENABLED: ${MULTITENANCY_ENABLED:-true}
+      MULTITENANCY_ENABLED: ${MULTITENANCY_ENABLED:-false}
       DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:-default}
       WBS_REPORT_SCHEDULER_ENABLED: ${WBS_REPORT_SCHEDULER_ENABLED:-true}
       WBS_REPORT_TIMEZONE: ${WBS_REPORT_TIMEZONE:-Asia/Seoul}
@@ -86,7 +86,8 @@ services:
       WBS_SMTP_USE_SSL: ${WBS_SMTP_USE_SSL:-false}
       BACKUP_DIR: /app/backups/postgres
     volumes:
-      - wbs_backups:/app/backups/postgres
+      # 호스트 scripts/backup-postgres.sh 와 같은 디렉터리 — 운영 점검·포털 백업 목록이 양쪽 백업을 모두 인식
+      - ./backups/postgres:/app/backups/postgres
       - report_outputs:/app/outputs/reports
     ports:
       - "${WBS_API_PORT:-8000}:8000"
@@ -150,5 +151,4 @@ volumes:
   openproject_assets:
   prometheus_data:
   grafana_data:
-  wbs_backups:
   report_outputs:

@@ -78,7 +78,7 @@ api:
   ldapAttrEmail: mail
   ldapAttrName: cn
   # P2-05: 멀티 테넌시
-  multitenancyEnabled: true
+  multitenancyEnabled: false
   defaultTenantId: default
   # 알림 SMTP
   smtpHost: ""

@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir --timeout 100 --retries 10 -r requirements.txt
 
 COPY app ./app
 COPY migrations ./migrations
+COPY tests ./tests
 
 EXPOSE 8000
 

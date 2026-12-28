@@ -35,6 +35,7 @@ WHERE NOT EXISTS (
 ALTER TABLE IF EXISTS wbs_users
   ADD COLUMN IF NOT EXISTS group_id uuid;
 
+-- 기존 사용자 기본 그룹 백필
 UPDATE wbs_users u
 SET group_id = g.id
 FROM wbs_user_groups g
@@ -42,8 +43,8 @@ WHERE g.tenant_id = u.tenant_id
   AND lower(g.name) = lower('기본 그룹')
   AND u.group_id IS NULL;
 
-ALTER TABLE IF EXISTS wbs_users
-  ALTER COLUMN group_id SET NOT NULL;
+-- NOT NULL은 적용하지 않음: 001_init.sql이 매 기동 시 재실행되므로
+-- group_id 없는 INSERT가 NOT NULL 위반을 일으킴 → 앱 레이어에서 강제
 
 DO $$
 BEGIN

@@ -10,7 +10,7 @@
 # azure     : infra/azure Bicep 인프라 프로비저닝 + infra/helm/wbs-platform values-azure.yaml Helm 배포 (AKS)
 # azure aca : Azure Container Apps 기반 경량/저비용 배포 (AKS 대신, OpenProject 제외, scale-to-zero)
 # azure aca power-schedule : 야간 자동 off/on 예약 ACA Job(wbs-power-off/on) 1회 생성
-#                            (매일 20:00 KST off, 08:00 KST on - Postgres 정지/시작 + Container Apps replicas 0)
+#                            (매일 20:00 KST off, 08:00 KST on - Postgres 정지/시작, Container Apps 는 scale-to-zero)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -185,44 +185,59 @@ case "$TARGET" in
             sleep 10
           done
 
-          off_script="set -e; az login --identity --username ${identity_client_id} >/dev/null; az postgres flexible-server stop -g ${RG} -n ${pg_name} || true; az containerapp update -g ${RG} -n wbs-api --min-replicas 0 --max-replicas 0 >/dev/null; az containerapp update -g ${RG} -n wbs-portal --min-replicas 0 --max-replicas 0 >/dev/null; echo off-done"
-          on_script="set -e; az login --identity --username ${identity_client_id} >/dev/null; az postgres flexible-server start -g ${RG} -n ${pg_name} || true; az containerapp update -g ${RG} -n wbs-api --min-replicas 0 --max-replicas 1 >/dev/null; az containerapp update -g ${RG} -n wbs-portal --min-replicas 0 --max-replicas 1 >/dev/null; echo on-done"
+          # Container Apps 는 요청이 없으면 replicas 0 으로 자동 축소(scale-to-zero)되므로 야간에는
+          # 상시 과금되는 PostgreSQL 만 정지/시작한다. (maxReplicas 0 은 ACA 에서 허용되지 않음)
+          # 시작/정지는 10분 이상 걸릴 수 있어 --no-wait 로 요청만 보내고 Job 은 바로 종료한다(제한 시간 초과 방지).
+          off_script="set -e; az login --identity --client-id ${identity_client_id} >/dev/null; az postgres flexible-server stop -g ${RG} -n ${pg_name} --no-wait || true; echo off-done"
+          on_script="set -e; az login --identity --client-id ${identity_client_id} >/dev/null; az postgres flexible-server start -g ${RG} -n ${pg_name} --no-wait || true; echo on-done"
 
-          az containerapp job create \
-            --name wbs-power-off \
-            --resource-group "$RG" \
-            --environment "$env_id" \
-            --trigger-type Schedule \
-            --cron-expression "0 11 * * *" \
-            --replica-timeout 600 \
-            --replica-retry-limit 1 \
-            --replica-completion-count 1 \
-            --parallelism 1 \
-            --image mcr.microsoft.com/azure-cli:latest \
-            --cpu 0.5 --memory 1Gi \
-            --mi-user-assigned "$identity_id" \
-            --command "/bin/bash" \
-            --args "-c" "$off_script"
+          # --args "-c" 는 az CLI 가 자체 옵션으로 해석해 실패하므로 YAML 정의로 생성한다.
+          local env_location job_yaml
+          env_location=$(az containerapp env show --ids "$env_id" --query location -o tsv)
+          job_yaml="$(mktemp -t wbs-power-job.XXXXXX)"
+          write_power_job_yaml() {  # $1=name $2=cron(UTC) $3=script
+            cat > "$job_yaml" <<YAML
+location: "${env_location}"
+identity:
+  type: UserAssigned
+  userAssignedIdentities:
+    "${identity_id}": {}
+properties:
+  environmentId: "${env_id}"
+  configuration:
+    triggerType: Schedule
+    replicaTimeout: 1800
+    replicaRetryLimit: 1
+    scheduleTriggerConfig:
+      cronExpression: "$2"
+      parallelism: 1
+      replicaCompletionCount: 1
+  template:
+    containers:
+      - name: "$1"
+        image: mcr.microsoft.com/azure-cli:latest
+        command: ["/bin/bash", "-c"]
+        args: ["$3"]
+        resources:
+          cpu: 0.5
+          memory: 1Gi
+YAML
+          }
 
-          az containerapp job create \
-            --name wbs-power-on \
-            --resource-group "$RG" \
-            --environment "$env_id" \
-            --trigger-type Schedule \
-            --cron-expression "0 23 * * *" \
-            --replica-timeout 600 \
-            --replica-retry-limit 1 \
-            --replica-completion-count 1 \
-            --parallelism 1 \
-            --image mcr.microsoft.com/azure-cli:latest \
-            --cpu 0.5 --memory 1Gi \
-            --mi-user-assigned "$identity_id" \
-            --command "/bin/bash" \
-            --args "-c" "$on_script"
+          upsert_power_job() {  # $1=name $2=cron(UTC) $3=script
+            write_power_job_yaml "$1" "$2" "$3"
+            if az containerapp job show -g "$RG" -n "$1" >/dev/null 2>&1; then
+              az containerapp job update -g "$RG" -n "$1" --yaml "$job_yaml" -o none
+            else
+              az containerapp job create -g "$RG" -n "$1" --yaml "$job_yaml" -o none
+            fi
+          }
+          upsert_power_job wbs-power-off "0 11 * * *" "$off_script"
+          upsert_power_job wbs-power-on  "0 23 * * *" "$on_script"
+          rm -f "$job_yaml"
 
-          echo "야간 자동 off/on 예약 Job 생성 완료"
-          echo "  wbs-power-off : 매일 20:00 KST (cron '0 11 * * *' UTC) - Postgres stop + Container Apps replicas 0"
-          echo "  wbs-power-on  : 매일 08:00 KST (cron '0 23 * * *' UTC) - Postgres start + Container Apps replicas 0/1"
+          echo "  wbs-power-off : 매일 20:00 KST (cron '0 11 * * *' UTC) - Postgres stop (Container Apps 는 scale-to-zero)"
+          echo "  wbs-power-on  : 매일 08:00 KST (cron '0 23 * * *' UTC) - Postgres start"
           echo "수동 테스트: az containerapp job start -g $RG -n wbs-power-off"
           echo "실행 이력  : az containerapp job execution list -g $RG -n wbs-power-off -o table"
         }
