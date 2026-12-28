@@ -426,6 +426,37 @@ class ProgressVisibilityContractTests(unittest.TestCase):
             self.assertIn(snippet, PORTAL_JS)
 
 
+class ServerInstallContractTests(unittest.TestCase):
+    """사내망 서버 설치 계약 (2026-12-28): 포털 단일 포트 프록시, 원클릭 스크립트, 보안 기본값."""
+
+    def test_portal_proxies_api_when_upstream_set(self):
+        entry = (ROOT / "apps/portal/docker-entrypoint.sh").read_text(encoding="utf-8")
+        nginx = (ROOT / "apps/portal/nginx.conf").read_text(encoding="utf-8")
+        self.assertIn("include /etc/nginx/snippets/api-proxy.inc;", nginx)
+        for snippet in ("WBS_API_BASE_URL", "WBS_API_UPSTREAM", "location /api/", "window.location.origin"):
+            self.assertIn(snippet, entry)
+        self.assertNotIn("\r\n", entry)
+
+    def test_compose_server_defaults(self):
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("WBS_API_UPSTREAM: ${WBS_API_UPSTREAM:-wbs-api:8000}", compose)
+        self.assertIn('"${WBS_DB_BIND:-127.0.0.1}:${WBS_DB_PORT:-5432}:5432"', compose)
+        self.assertGreaterEqual(compose.count("restart: unless-stopped"), 3)
+
+    def test_setup_scripts_harden_server(self):
+        sh = (ROOT / "scripts/setup-server.sh").read_text(encoding="utf-8")
+        ps1_raw = (ROOT / "scripts/setup-server.ps1").read_bytes()
+        self.assertTrue(ps1_raw.startswith(b"\xef\xbb\xbf"), "PS 5.1 needs UTF-8 BOM for Korean text")
+        ps1 = ps1_raw.decode("utf-8-sig")
+        for script in (sh, ps1):
+            for snippet in ("WBS_ENABLE_LOGIN_ALIASES=false", "WBS_ALLOW_FILE_ORIGIN=false", "PM_ENGINE_ADAPTER=mock",
+                            "WBS_API_BIND=127.0.0.1", "server_init_security.py"):
+                self.assertIn(snippet, script)
+        sec = (ROOT / "scripts/server_init_security.py").read_bytes()
+        self.assertTrue(all(b < 128 for b in sec), "security helper must stay ASCII (piped via PS 5.1 stdin)")
+        self.assertIn(b"setup-server.ps1", (ROOT / "setup-server.cmd").read_bytes())
+
+
 class SidebarMenuGroupTests(unittest.TestCase):
     """좌측 메뉴: 그룹(개요/계획/실행/통제·협업/관리)·메뉴명·순서 계약 (2026-10-29)."""
 

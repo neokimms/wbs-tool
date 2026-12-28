@@ -295,6 +295,31 @@ Grafana provisioning 파일은 `infra/monitoring/grafana/provisioning`, 기본 �
 REQUIRE_MONITORING=1 bash scripts/status-check.sh
 ```
 
+## 사내망 서버 설치 (Windows · Mac 원클릭)
+
+PC 한 대를 서버로 두고 같은 사내망의 여러 사용자가 브라우저로 접속하는 구성입니다. 빈 데이터로 시작합니다.
+
+| | Windows | macOS (Linux 동일) |
+|---|---|---|
+| 준비 | Docker Desktop(WSL2) 설치·실행, 저장소 받기(`git clone` 또는 GitHub ZIP) | Docker Desktop 설치·실행, 저장소 받기 |
+| 설치·업데이트 | 저장소 폴더의 **`setup-server.cmd` 더블클릭** | `./scripts/setup-server.sh` |
+| 상태 / 중지 / 시작 | `setup-server.cmd status` · `stop` · `start` | `./scripts/setup-server.sh status` · `stop` · `start` |
+| 다른 포트 | `setup-server.cmd -Port 3020` | `WBS_PORTAL_PORT=3020 ./scripts/setup-server.sh` |
+
+설치 스크립트가 하는 일:
+
+1. Docker·compose 실행 여부와 줄바꿈(LF) 점검
+2. `.env` 생성 — DB 비밀번호 무작위 생성, OpenProject 없이 내부 WBS 모드(`PM_ENGINE_ADAPTER=mock`), 개발용 단축 로그인(`admin`/`admin`)·`file://` 접근 끔
+3. 포트 확인 후 `docker compose --profile api up -d --build`
+4. `http://<서버>:3010/health` 응답 확인
+5. **관리자(`admin@wbs.local`) 기본 비밀번호 변경**(입력 받음) + 데모 계정(`pmo@`, `viewer@`) 정지
+6. Windows: 관리자 권한이면 방화벽 인바운드 규칙(도메인·개인 프로필) 추가, 아니면 명령 안내
+
+네트워크 구성: 사내망에는 **포털 포트(기본 3010) 하나만** 열립니다. 포털 nginx 가 `/api`·`/health` 를 API 컨테이너로 프록시하므로
+API(8000)와 DB(5432)는 서버 PC 내부(127.0.0.1)에만 바인딩되고, 서버 IP 가 바뀌어도 설정을 고칠 필요가 없습니다.
+컨테이너는 `restart: unless-stopped` 라 재부팅 후 Docker Desktop 이 시작되면 자동으로 다시 올라옵니다
+(Docker Desktop 설정에서 *로그인 시 시작* 을 켜 두세요). 업데이트는 `git pull`(또는 새 ZIP) 후 같은 스크립트를 다시 실행합니다(데이터 유지).
+
 ## 배포 옵션 (온프레미스/노트북 vs Azure)
 
 상용 배포 대상은 옵션으로 선택합니다. 두 옵션 모두 동일한 `services/wbs-api`,
